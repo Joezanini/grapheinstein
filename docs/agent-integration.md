@@ -82,16 +82,19 @@ Advanced: `--host 0.0.0.0` binds beyond loopback **without authentication** — 
 
 ## Code entity signatures and snippets
 
-Index results for Python, JavaScript, TypeScript, and Dart may add optional metadata on `function`, `method`, and `class` nodes. `schema_version` stays `6.0.0`. Missing keys mean "not captured".
+Index results for Python, JavaScript, TypeScript, Dart, and Scala may add optional metadata on `function`, `method`, and `class` nodes. `schema_version` stays `6.0.0`. Missing keys mean "not captured".
 
 | Key | Nodes | Meaning |
 |-----|--------|---------|
 | `signature` | function, method, class | Readable declaration. Class nodes are the declaration line only. |
-| `parameters` | function, method | Ordered `{name, type?, kind, required}`. `kind` is `positional`, `named`, `rest`, or `keywords`. |
+| `parameters` | function, method | Ordered `{name, type?, kind, required, parameter_list?}`. `kind` is `positional`, `named`, `rest`, `keywords`, or `implicit`. `parameter_list` is the 1-based Scala parameter-list number. |
+| `scala_form` | class | Scala type form: `class`, `case class`, `trait`, `object`, or `enum`. |
 | `return_type` | function, method | Declared return type text. Omitted when the source has none. |
 | `signature_truncated` | function, method | Present and `true` only when the signature payload was cut at 2048 bytes. |
 | `snippet` | function, method, class | Verbatim excerpt, at most 40 lines and 2048 bytes by default. |
 | `snippet_truncated` | same as `snippet` | `true` when the excerpt was cut. |
+
+Scala parent types use an `extends` edge from the child type to the parent type, with provenance `extracted`. That edge is separate from inferred `implements`.
 
 Explain, path, and query views that return these nodes keep the metadata. Turn excerpts off with `index(..., snippets=False)`, CLI `--no-snippets`, or `POST /index` field `"snippets": false`. `snippet_max_lines` and `snippet_max_bytes` accept 1–40 and 1–2048. Secret-pattern file names (`.env`, `.env.*`, `secret`, `credential`, `password`, `.pem`, `.key`, `id_rsa`) do not receive `snippet`.
 

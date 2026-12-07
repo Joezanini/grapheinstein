@@ -1,6 +1,6 @@
 """Optional function, method, and class signatures plus capped source snippets.
 
-Captured only for Python, JavaScript, TypeScript, and Dart. Other languages
+Captured for Python, JavaScript, TypeScript, Dart, and Scala. Other languages
 are left unchanged. New metadata is optional and schema_version stays 6.0.0.
 """
 
@@ -14,11 +14,11 @@ from typing import Any
 from loguru import logger
 from tree_sitter import Node
 
-SIGNATURE_LANGUAGES = frozenset({"python", "javascript", "typescript", "dart"})
+SIGNATURE_LANGUAGES = frozenset({"python", "javascript", "typescript", "dart", "scala"})
 DEFAULT_SNIPPET_MAX_LINES = 40
 DEFAULT_SNIPPET_MAX_BYTES = 2048
 SIGNATURE_MAX_BYTES = 2048
-_PARAM_KINDS = frozenset({"positional", "named", "rest", "keywords"})
+_PARAM_KINDS = frozenset({"positional", "named", "rest", "keywords", "implicit"})
 _SECRET_TOKENS = ("secret", "credential", "password")
 _SKIP_PARAM_TYPES = frozenset({",", "(", ")", ";", "comment"})
 
@@ -492,6 +492,117 @@ def _entity_source_span(node: Node) -> tuple[int, int]:
     return start, end
 
 
+def _scala_extension_prefix(node: Node, source: bytes) -> str | None:
+    current = node.parent
+    while current is not None:
+        if current.type == "extension_definition":
+            params = _direct_children(current, "parameters")
+            if params:
+                return "extension " + collapse_ws(_node_text(params[0], source))
+            return "extension"
+        current = current.parent
+    return None
+
+
+def _scala_clause_kind(param_list: Node) -> str:
+    if any(child.type in {"implicit", "using"} for child in param_list.children):
+        return "implicit"
+    return "positional"
+
+
+def _scala_parameter(
+    param: Node,
+    source: bytes,
+    *,
+    clause_kind: str,
+    parameter_list: int,
+) -> dict[str, Any] | None:
+    name = None
+    for child in param.children:
+        if child.type in {"identifier", "operator_identifier"}:
+            name = _node_text(child, source)
+            break
+    if not name:
+        return None
+    saw_colon = False
+    type_parts: list[str] = []
+    for child in param.children:
+        if child.type == ":":
+            saw_colon = True
+            continue
+        if child.type == "=":
+            break
+        if saw_colon:
+            type_parts.append(_node_text(child, source))
+    type_text = collapse_ws(" ".join(type_parts)) if type_parts else None
+    kind = clause_kind
+    if any(child.type == "repeated_parameter_type" for child in param.children):
+        kind = "rest"
+    elif type_text is not None and type_text.endswith("*"):
+        kind = "rest"
+    required = not any(child.type == "=" for child in param.children)
+    item = _param(name, kind, required, type_text)
+    item["parameter_list"] = parameter_list
+    return item
+
+
+def _scala_parameters(node: Node, source: bytes) -> list[dict[str, Any]]:
+    """Flat parameters from direct parameter lists. Type-parameter lists are skipped."""
+    result: list[dict[str, Any]] = []
+    list_no = 0
+    list_type = "class_parameters" if node.type in {
+        "class_definition",
+        "trait_definition",
+        "enum_definition",
+        "object_definition",
+        "full_enum_case",
+    } else "parameters"
+    for child in node.children:
+        if child.type != list_type:
+            continue
+        list_no += 1
+        clause_kind = _scala_clause_kind(child)
+        for param in child.children:
+            if param.type not in {"parameter", "class_parameter"}:
+                continue
+            item = _scala_parameter(
+                param,
+                source,
+                clause_kind=clause_kind,
+                parameter_list=list_no,
+            )
+            if item is not None:
+                result.append(item)
+    return result
+
+
+def _scala_return(node: Node, source: bytes) -> str | None:
+    children = list(node.children)
+    for index, child in enumerate(children):
+        if child.type != ":":
+            continue
+        if index + 1 >= len(children):
+            return None
+        nxt = children[index + 1]
+        if nxt.type in {"=", "block", "indented_block", "template_body", "enum_body"}:
+            return None
+        text = collapse_ws(_node_text(nxt, source))
+        return text or None
+    return None
+
+
+def _scala_header(node: Node, source: bytes) -> str:
+    header = _header_until(
+        node,
+        source,
+        frozenset({"block", "indented_block", "template_body", "enum_body"}),
+    )
+    prefix = _scala_extension_prefix(node, source)
+    if prefix and not header.startswith("extension"):
+        return f"{prefix} {header}".strip()
+    return header
+
+
 def _callable_signature(
     node: Node,
     source: bytes,
@@ -511,6 +622,12 @@ def _callable_signature(
         param_list = _dart_param_list(inner)
         parameters = _dart_parameters(param_list, source) if param_list is not None else []
         return_type = None if inner.type == "constructor_signature" else _dart_return(inner, source)
+    elif language == "scala":
+        header = _scala_header(node, source)
+        parameters = _scala_parameters(node, source)
+        return_type = None
+        if node.type in {"function_definition", "function_declaration", "given_definition"}:
+            return_type = _scala_return(node, source)
     else:
         header = _header_until(node, source, frozenset({"statement_block"}))
         formal = _direct_children(node, "formal_parameters")
@@ -527,7 +644,16 @@ def _class_signature(node: Node, source: bytes) -> str:
     return _header_until(
         node,
         source,
-        frozenset({"class_body", "block", "declaration_list", "enum_body", "extension_body"}),
+        frozenset(
+            {
+                "class_body",
+                "block",
+                "declaration_list",
+                "enum_body",
+                "extension_body",
+                "template_body",
+            }
+        ),
     )
 
 

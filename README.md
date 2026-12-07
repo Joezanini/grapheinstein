@@ -82,14 +82,14 @@ Key settings (see `grapheinstein init` for a full commented template):
 | `snippet_max_lines` | Excerpt line cap, 1–40 (default 40) |
 | `snippet_max_bytes` | Excerpt size cap in bytes, 1–2048 (default 2048) |
 
-Supported languages: **Python, JavaScript, TypeScript, Java, Go, Rust, C++, SQL, Dart**
+Supported languages: **Python, JavaScript, TypeScript, Java, Go, Rust, C++, SQL, Dart, Scala**
 
 ## Signatures and snippets
 
-For Python, JavaScript, TypeScript, and Dart, function and method nodes can include:
+For Python, JavaScript, TypeScript, Dart, and Scala, function and method nodes can include:
 
 - `signature` — the declaration in source order, including overloads when present
-- `parameters` — each parameter's `name`, declared `type` (only when the source writes one), `kind` (`positional`, `named`, `rest`, or `keywords`), and `required`
+- `parameters` — each parameter's `name`, declared `type` (only when the source writes one), `kind` (`positional`, `named`, `rest`, `keywords`, or, for Scala, `implicit`), and `required`. Scala parameters also carry `parameter_list`, a 1-based index of the parameter list they came from
 - `return_type` — only when the source declares one
 - `snippet` and `snippet_truncated` — verbatim text from an attached decorator or annotation through the body
 
@@ -103,6 +103,20 @@ grapheinstein index . -o graph.json --snippet-max-lines 10 --snippet-max-bytes 5
 Snippets are never stored for a file whose name is `.env` or `.env.*`, contains `secret`, `credential`, or `password`, ends in `.pem` or `.key`, or is `id_rsa`. Signatures on those files are unchanged. Caps cannot be set above 40 lines or 2048 bytes.
 
 Re-indexing an unchanged project reuses the cache under `cache_dir` for faster runs.
+
+## Scala Language Support
+
+Grapheinstein reads `.scala` and `.sc` sources into the same graph. Schema version stays `6.0.0`.
+
+- Classes, case classes, traits, objects, and enums are `class` nodes. `scala_form` records which one. A companion object is a second `class` node.
+- Top-level defs are `function` nodes. Defs inside a type or extension, primary constructors, `def this`, and enum cases are `method` nodes.
+- Named values, variables, and type aliases are not entities.
+- An in-project import, call, or parent type becomes an `extracted` edge only when one project entity matches. Parent links use `extends` (child type to parent type). `implements` stays the inferred-only edge.
+- A file the grammar only partly understands keeps the entities it could read. `.sbt` files are not Scala sources.
+
+```bash
+grapheinstein index /path/to/scala_project --languages scala -o scala_graph.json
+```
 
 ## Dart Language Support
 

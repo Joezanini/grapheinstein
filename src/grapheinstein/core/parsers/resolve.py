@@ -19,6 +19,7 @@ from grapheinstein.core.graph import (
     add_calls_edge,
     add_code_entity,
     add_defines_edge,
+    add_extends_edge,
     add_imports_edge,
 )
 from grapheinstein.core.parsers.extract import (
@@ -26,6 +27,7 @@ from grapheinstein.core.parsers.extract import (
     CodeEntity,
     ExtractResult,
     ImportFact,
+    ParentFact,
     extract_file,
 )
 from grapheinstein.core.parsers.registry import language_for_path
@@ -34,7 +36,7 @@ from grapheinstein.core.parsers.signatures import SnippetSettings
 if TYPE_CHECKING:
     from grapheinstein.core.cache import CacheStore
 
-_AST_PARSER_VERSION = "tree-sitter-v2"
+_AST_PARSER_VERSION = "tree-sitter-v3"
 
 
 def _module_to_candidates(module: str, source_file: str, language: str) -> list[str]:
@@ -151,7 +153,7 @@ def apply_entities(
 ) -> dict[str, str]:
     """Add entity nodes and defines edges. Returns enclosing key → node id."""
     enclosing_map: dict[str, str] = {}
-    class_ids: dict[str, str] = {}
+    owners: list[tuple[str, int, int, str]] = []
 
     for ent in entities:
         if ent.kind != "class":
@@ -170,8 +172,10 @@ def apply_entities(
             signature_truncated=ent.signature_truncated,
             snippet=ent.snippet,
             snippet_truncated=ent.snippet_truncated,
+            scala_form=ent.scala_form,
         )
-        class_ids[ent.name] = nid
+        end_line = ent.end_line if ent.end_line is not None else ent.start_line
+        owners.append((ent.name, ent.start_line, end_line, nid))
         add_defines_edge(graph, file_id, nid)
         enclosing_map[f"class:{ent.name}:{ent.start_line}"] = nid
 
@@ -195,11 +199,46 @@ def apply_entities(
             snippet_truncated=ent.snippet_truncated,
         )
         add_defines_edge(graph, file_id, nid)
-        if ent.kind == "method" and ent.parent_class and ent.parent_class in class_ids:
-            add_defines_edge(graph, class_ids[ent.parent_class], nid)
+        if ent.kind == "method" and ent.parent_class:
+            matches = [
+                owner
+                for owner in owners
+                if owner[0] == ent.parent_class
+                and owner[1] <= ent.start_line <= owner[2]
+            ]
+            if len(matches) == 1:
+                add_defines_edge(graph, matches[0][3], nid)
         enclosing_map[f"{ent.kind}:{ent.name}:{ent.start_line}"] = nid
 
     return enclosing_map
+
+
+def _unique_named_entities(graph: nx.DiGraph, name: str) -> list[str]:
+    hits: list[str] = []
+    for nid, attrs in graph.nodes(data=True):
+        if attrs.get("type") not in {"function", "class", "method"}:
+            continue
+        meta = attrs.get("metadata") or {}
+        if meta.get("name") == name:
+            hits.append(nid)
+    return hits
+
+
+def _class_at(graph: nx.DiGraph, file_id: str, name: str, start_line: int) -> str | None:
+    hits: list[str] = []
+    for nid, attrs in graph.nodes(data=True):
+        if attrs.get("type") != "class":
+            continue
+        meta = attrs.get("metadata") or {}
+        if (
+            meta.get("file") == file_id
+            and meta.get("name") == name
+            and meta.get("start_line") == start_line
+        ):
+            hits.append(nid)
+    if len(hits) == 1:
+        return hits[0]
+    return None
 
 
 def apply_edges(
@@ -210,11 +249,30 @@ def apply_edges(
     imports: list[ImportFact],
     calls: list[CallFact],
     enclosing_map: dict[str, str],
+    parents: list[ParentFact] | None = None,
 ) -> None:
-    for fact in imports:
-        target = resolve_import_target(graph, fact, file_id, language)
-        if target:
-            add_imports_edge(graph, file_id, target)
+    if language == "scala":
+        for fact in imports:
+            for name in fact.names:
+                hits = _unique_named_entities(graph, name)
+                if len(hits) == 1:
+                    add_imports_edge(graph, file_id, hits[0])
+    else:
+        for fact in imports:
+            target = resolve_import_target(graph, fact, file_id, language)
+            if target:
+                add_imports_edge(graph, file_id, target)
+
+    for parent in parents or []:
+        child = _class_at(graph, file_id, parent.child_name, parent.child_line)
+        parent_hits = _unique_named_entities(graph, parent.parent_name)
+        parent_classes = [
+            nid
+            for nid in parent_hits
+            if graph.nodes[nid].get("type") == "class"
+        ]
+        if child is not None and len(parent_classes) == 1:
+            add_extends_edge(graph, child, parent_classes[0])
 
     by_name_global = _index_entities_by_name(graph)
     by_name_file = _entities_in_file(graph, file_id)
@@ -337,6 +395,7 @@ def merge_code_structure(
             imports=result.imports,
             calls=result.calls,
             enclosing_map=enclosing,
+            parents=result.parents,
         )
 
     graph.graph["languages"] = list(enabled_languages)
