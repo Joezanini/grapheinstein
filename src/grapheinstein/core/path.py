@@ -38,6 +38,7 @@ TYPE_BASE: dict[str, float] = {
     "depends_on": 1.0,
     "calls": 1.0,
     "imports": 1.0,
+    "extends": 1.0,
     "mentions": 1.25,
     "references": 1.25,
     "related_to": 1.25,

@@ -34,7 +34,7 @@ NODE_TYPES = FILE_DIR_TYPES | CODE_NODE_TYPES | frozenset(
     }
 )
 INVENTORY_EDGE_TYPES = frozenset({"contains", "references"})
-CODE_EDGE_TYPES = frozenset({"defines", "imports", "calls"})
+CODE_EDGE_TYPES = frozenset({"defines", "imports", "calls", "extends"})
 DOC_EDGE_TYPES = frozenset({"section_of", "mentions"})
 MEDIA_EDGE_TYPES = frozenset({"related_to"})
 LLM_EDGE_TYPES = frozenset({"implements", "depends_on"})
@@ -141,6 +141,7 @@ def add_code_entity(
     signature_truncated: bool = False,
     snippet: str | None = None,
     snippet_truncated: bool = False,
+    scala_form: str | None = None,
 ) -> str:
     """Add a function/class/method node. Returns node id."""
     if kind not in CODE_NODE_TYPES:
@@ -167,6 +168,8 @@ def add_code_entity(
     if snippet is not None:
         metadata["snippet"] = snippet
         metadata["snippet_truncated"] = bool(snippet_truncated)
+    if scala_form:
+        metadata["scala_form"] = scala_form
     if node_id not in graph:
         add_node(graph, node_id, kind, metadata=metadata)
     return node_id
@@ -251,6 +254,11 @@ def add_imports_edge(graph: nx.DiGraph, source_id: str, target_id: str) -> bool:
 
 def add_calls_edge(graph: nx.DiGraph, source_id: str, target_id: str) -> bool:
     return _add_typed_edge(graph, source_id, target_id, "calls")
+
+
+def add_extends_edge(graph: nx.DiGraph, source_id: str, target_id: str) -> bool:
+    """Extracted child-type → parent-type link. Not the inferred implements edge."""
+    return _add_typed_edge(graph, source_id, target_id, "extends")
 
 
 def add_section_of_edge(graph: nx.DiGraph, source_id: str, target_id: str) -> bool:
@@ -745,10 +753,18 @@ def _validate_code_metadata(node: dict[str, Any], path: Path) -> None:
         raise GraphError(
             f"Graph file {path} code entity start_line must be a positive integer"
         )
+    if "scala_form" in meta:
+        if node["type"] != "class" or meta.get("scala_form") not in _SCALA_FORMS:
+            raise GraphError(
+                f"Graph file {path} code entity {node.get('id')!r} "
+                "scala_form must be class, case class, trait, object, or enum "
+                "on a class node"
+            )
     _validate_optional_signature(meta, path, node)
 
 
-_PARAMETER_KINDS = frozenset({"positional", "named", "rest", "keywords"})
+_PARAMETER_KINDS = frozenset({"positional", "named", "rest", "keywords", "implicit"})
+_SCALA_FORMS = frozenset({"class", "case class", "trait", "object", "enum"})
 _SNIPPET_MAX_LINES = 40
 _SNIPPET_MAX_BYTES = 2048
 
@@ -791,6 +807,13 @@ def _validate_optional_signature(meta: dict[str, Any], path: Path, node: dict[st
                 raise GraphError(
                     f"Graph file {path} code entity {label!r} parameter type must be a string"
                 )
+            if "parameter_list" in item:
+                plist = item["parameter_list"]
+                if not isinstance(plist, int) or isinstance(plist, bool) or plist < 1:
+                    raise GraphError(
+                        f"Graph file {path} code entity {label!r} "
+                        "parameter_list must be an integer >= 1"
+                    )
     if "snippet" in meta:
         snippet = meta["snippet"]
         if not isinstance(snippet, str):

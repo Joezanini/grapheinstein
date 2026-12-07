@@ -19,6 +19,7 @@ CANONICAL_LANGUAGES = (
     "cpp",
     "sql",
     "dart",
+    "scala",
 )
 
 DEFAULT_LANGUAGES: tuple[str, ...] = CANONICAL_LANGUAGES
@@ -44,6 +45,8 @@ EXTENSION_MAP: dict[str, str] = {
     ".h": "cpp",
     ".sql": "sql",
     ".dart": "dart",
+    ".scala": "scala",
+    ".sc": "scala",
 }
 
 
@@ -144,6 +147,11 @@ def _load_language(language_id: str) -> LanguageSpec:
         import tree_sitter_dart as tsdart
 
         return LanguageSpec(language_id, Language(tsdart.language()))
+    if language_id == "scala":
+        # Local import: the Scala grammar loads only when a Scala file is parsed.
+        import tree_sitter_scala as tsscala
+
+        return LanguageSpec(language_id, Language(tsscala.language()))
     raise LanguageError(f"Unsupported language: {language_id}")
 
 

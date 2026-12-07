@@ -164,6 +164,40 @@ QUERIES: dict[str, str] = {
 (part_directive) @import
 (part_of_directive) @import
 """,
+    "scala": """
+(class_definition
+  name: [(identifier) (operator_identifier)] @type.name) @type.def
+
+(trait_definition
+  name: [(identifier) (operator_identifier)] @trait.name) @trait.def
+
+(object_definition
+  name: [(identifier) (operator_identifier)] @object.name) @object.def
+
+(enum_definition
+  name: [(identifier) (operator_identifier)] @enum.name) @enum.def
+
+(function_definition
+  name: [(identifier) (operator_identifier)] @function.name) @function.def
+
+(function_declaration
+  name: [(identifier) (operator_identifier)] @function.name) @function.def
+
+(simple_enum_case
+  name: [(identifier) (operator_identifier)] @case.name) @case.def
+
+(full_enum_case
+  name: [(identifier) (operator_identifier)] @case.name) @case.full
+
+(given_definition
+  name: [(identifier) (operator_identifier)] @given.name) @given.def
+
+(import_declaration) @import
+
+(call_expression) @call
+
+(extends_clause) @extends
+""",
 }
 
 
